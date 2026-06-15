@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# zhData generated artifacts
+zhData_outputs/
+zhData_train/
+
+# Local paper/code references; keep out of public repos unless licenses are checked.
+reference/
+
+# Large model/data/training artifacts
+*.jsonl
+*.npz
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.ckpt
+checkpoint-*/
+runs/
+swanlog/
+logs/
+
+# Local secrets
+.env
+.env.*
+*.token
+*.key

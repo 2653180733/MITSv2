@@ -1,0 +1,9 @@
+[project]
+name = "zhdata"
+version = "0.1.0"
+description = "Image-semantic data selection utilities for MITS v2."
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
