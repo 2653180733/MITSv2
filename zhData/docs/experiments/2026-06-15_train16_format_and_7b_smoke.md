@@ -1,4 +1,4 @@
-# 2026-06-16 zhData Train16 训练格式修正与 7B Smoke 总结
+# 2026-06-15 zhData Train16 训练格式修正与 7B Smoke 总结
 
 ## 背景
 

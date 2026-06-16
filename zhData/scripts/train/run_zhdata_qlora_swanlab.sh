@@ -53,6 +53,11 @@ LOGGING_STEPS="${LOGGING_STEPS:-5}"
 TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
 ATTN_IMPL="${ATTN_IMPL:-sdpa}"
 MAX_STEPS="${MAX_STEPS:-}"
+TEMPLATE="${TEMPLATE:-}"
+INIT_ADAPTER_PATH="${INIT_ADAPTER_PATH:-}"
+INIT_ADAPTER_MODE="${INIT_ADAPTER_MODE:-adapters}"
+RESUME_FROM_CHECKPOINT="${RESUME_FROM_CHECKPOINT:-}"
+REQUIRE_RESUME="${REQUIRE_RESUME:-0}"
 
 if [ "${SMOKE}" = "1" ]; then
     RUN_NAME="${RUN_NAME}_smoke"
@@ -158,15 +163,30 @@ print_environment() {
     echo "Model: ${MODEL_PATH}"
     echo "Dataset: ${TRAIN_DATASET}"
     echo "Output: ${TRAIN_OUTPUT_DIR}"
+    echo "Template: ${TEMPLATE:-auto}"
     echo "Work dir: ${WORK_DIR}"
     echo "Log dir: ${LOG_DIR}"
     echo "SwanLab: ${SWANLAB_PROJECT}/${RUN_NAME} (${SWANLAB_MODE})"
     echo "Smoke: ${SMOKE}; Max steps: ${MAX_STEPS:-full epoch}"
+    echo "Init adapter path: ${INIT_ADAPTER_PATH:-none}"
+    echo "Init adapter mode: ${INIT_ADAPTER_MODE}"
+    echo "Resume from checkpoint: ${RESUME_FROM_CHECKPOINT:-none}"
     echo "======================================================================"
 }
 
 require_path "MODEL_PATH" "${MODEL_PATH}"
 require_path "TRAIN_DATASET" "${TRAIN_DATASET}"
+if [ "${REQUIRE_RESUME}" = "1" ] && [ -z "${INIT_ADAPTER_PATH}" ] && [ -z "${RESUME_FROM_CHECKPOINT}" ]; then
+    echo "REQUIRE_RESUME=1 but both INIT_ADAPTER_PATH and RESUME_FROM_CHECKPOINT are empty." >&2
+    echo "Set INIT_ADAPTER_PATH to the previous zhData train16 adapter checkpoint before running refinement." >&2
+    exit 2
+fi
+if [ -n "${INIT_ADAPTER_PATH}" ]; then
+    require_path "INIT_ADAPTER_PATH" "${INIT_ADAPTER_PATH}"
+fi
+if [ -n "${RESUME_FROM_CHECKPOINT}" ]; then
+    require_path "RESUME_FROM_CHECKPOINT" "${RESUME_FROM_CHECKPOINT}"
+fi
 require_command swift
 require_python_module swanlab
 
@@ -184,6 +204,35 @@ if [ -n "${MAX_STEPS}" ]; then
     max_steps_args=(--max_steps "${MAX_STEPS}")
 fi
 
+resume_args=()
+if [ -n "${RESUME_FROM_CHECKPOINT}" ]; then
+    resume_args=(--resume_from_checkpoint "${RESUME_FROM_CHECKPOINT}")
+fi
+
+template_args=()
+if [ -n "${TEMPLATE}" ]; then
+    template_args=(--template "${TEMPLATE}")
+fi
+
+adapter_args=()
+if [ -n "${INIT_ADAPTER_PATH}" ]; then
+    case "${INIT_ADAPTER_MODE}" in
+        adapters)
+            adapter_args=(--adapters "${INIT_ADAPTER_PATH}")
+            ;;
+        resume_from_checkpoint)
+            adapter_args=(--resume_from_checkpoint "${INIT_ADAPTER_PATH}")
+            ;;
+        none)
+            adapter_args=()
+            ;;
+        *)
+            echo "Unsupported INIT_ADAPTER_MODE: ${INIT_ADAPTER_MODE}. Use adapters, resume_from_checkpoint, or none." >&2
+            exit 2
+            ;;
+    esac
+fi
+
 STAMP="$(date '+%Y%m%d_%H%M%S')"
 SAFE_RUN_NAME="$(printf '%s' "${RUN_NAME}" | tr -c '[:alnum:]_.-' '_')"
 LOG_PATH="${LOG_DIR}/${STAMP}_train_${SAFE_RUN_NAME}.log"
@@ -193,6 +242,7 @@ command_args=(
     --model "${MODEL_PATH}"
     --tuner_type lora
     --dataset "${TRAIN_DATASET}"
+    "${template_args[@]}"
     --torch_dtype "${TORCH_DTYPE}"
     --quant_bits 4
     --num_train_epochs "${NUM_TRAIN_EPOCHS}"
@@ -210,6 +260,8 @@ command_args=(
     --attn_impl "${ATTN_IMPL}"
     --max_pixels "${MAX_PIXELS}"
     "${max_steps_args[@]}"
+    "${adapter_args[@]}"
+    "${resume_args[@]}"
     --report_to tensorboard swanlab
     --swanlab_project "${SWANLAB_PROJECT}"
     --swanlab_exp_name "${RUN_NAME}"
