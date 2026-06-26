@@ -177,6 +177,51 @@ def sanitize_box(box: Sequence[float]) -> list[float]:
     return [left, top, right, bottom]
 
 
+def safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def is_absolute_bbox(box: Sequence[float]) -> bool:
+    return max(abs(float(value)) for value in box[:4]) > 1.5
+
+
+def normalize_bbox_if_absolute(box: Sequence[float], width: float, height: float) -> list[float]:
+    sanitized = sanitize_box(box)
+    if not is_absolute_bbox(sanitized):
+        return sanitized
+    if width <= 0 or height <= 0:
+        return sanitized
+    return [
+        sanitized[0] / width,
+        sanitized[1] / height,
+        sanitized[2] / width,
+        sanitized[3] / height,
+    ]
+
+
+def normalize_bboxes_for_iou(
+    boxes: Sequence[Sequence[float]],
+    width: float,
+    height: float,
+) -> tuple[list[list[float]], dict[str, Any]]:
+    normalized: list[list[float]] = []
+    absolute_count = 0
+    for box in boxes:
+        sanitized = sanitize_box(box)
+        if is_absolute_bbox(sanitized):
+            absolute_count += 1
+        normalized.append(normalize_bbox_if_absolute(sanitized, width, height))
+    return normalized, {
+        "absolute_bbox_count": absolute_count,
+        "normalized_bbox_count": max(0, len(boxes) - absolute_count),
+        "image_width": width,
+        "image_height": height,
+    }
+
+
 def bbox_iou(box_a: Sequence[float], box_b: Sequence[float]) -> float:
     ax1, ay1, ax2, ay2 = sanitize_box(box_a)
     bx1, by1, bx2, by2 = sanitize_box(box_b)
@@ -388,6 +433,10 @@ def score_prediction(
     if task == "localization" or answer_type == "bbox":
         gt_boxes = parse_bboxes(answer)
         pred_boxes = parse_bboxes(prediction)
+        image_width = safe_float(record.get("image_width") or record.get("width"))
+        image_height = safe_float(record.get("image_height") or record.get("height"))
+        gt_boxes, gt_coord_detail = normalize_bboxes_for_iou(gt_boxes, image_width, image_height)
+        pred_boxes, pred_coord_detail = normalize_bboxes_for_iou(pred_boxes, image_width, image_height)
         if not gt_boxes and is_no_object_answer(answer):
             result["score"] = 1.0 if not pred_boxes and is_no_object_answer(prediction) else 0.0
             result["score_source"] = "auto_no_object_localization"
@@ -396,10 +445,20 @@ def score_prediction(
                 "pred_boxes": len(pred_boxes),
                 "gt_no_object": True,
                 "pred_no_object": is_no_object_answer(prediction),
+                "bbox_coordinate_normalization": {
+                    "gt": gt_coord_detail,
+                    "prediction": pred_coord_detail,
+                },
             }
             return result
         if not gt_boxes:
-            result["score_detail"] = {"error": "no_ground_truth_bbox"}
+            result["score_detail"] = {
+                "error": "no_ground_truth_bbox",
+                "bbox_coordinate_normalization": {
+                    "gt": gt_coord_detail,
+                    "prediction": pred_coord_detail,
+                },
+            }
             return result
         if scoring_profile == "relaxed":
             score, detail = relaxed_bbox_score(pred_boxes, gt_boxes)
@@ -407,6 +466,10 @@ def score_prediction(
         else:
             score, detail = greedy_bbox_score(pred_boxes, gt_boxes)
             result["score_source"] = "auto_bbox_iou"
+        detail["bbox_coordinate_normalization"] = {
+            "gt": gt_coord_detail,
+            "prediction": pred_coord_detail,
+        }
         result["score"] = score
         result["score_detail"] = detail
         if strict_result is not None:
